@@ -1,102 +1,95 @@
-const CONFIG = {
-  ssid: "M5stick",
-  password: "12345678",
-  endpoint: "https://sytem5.onrender.com/api/heartbeat",
-  deviceName: "M5StickC",
-  intervalMs: 3000,
-  retryDelayMs: 5000
-};
+var SSID = "M5stick";
+var PASS = "12345678";
+var URL = "https://sytem5.onrender.com/api/heartbeat";
+var INTERVAL_MS = 3000;
+var RETRY_MS = 5000;
 
-// В Bruce модули обычно подключаются через require("...")
-// Проверь точные имена и методы под свою сборку по документации Bruce Wiki
-const display = require("display");
-const device = require("device");
+var display = null;
+var wifiMod = null;
+var httpMod = null;
 
-function drawStatus(title, line1, line2) {
-  if (!display || typeof display.fill !== "function") return;
+try { display = require("display"); } catch (e) {}
+try { wifiMod = require("wifi"); } catch (e) {}
+try { httpMod = require("http"); } catch (e) {}
+
+function showMsg(a, b, c) {
   try {
-    display.fill(0); // 0 / BLACK в зависимости от API экрана
-    if (typeof display.setTextColor === "function") {
-      display.setTextColor(0xFFFF);
-    }
-    if (typeof display.setTextSize === "function") {
-      display.setTextSize(1);
-    }
-    if (typeof display.drawText === "function") {
-      display.drawText(title || "", 4, 8);
-      display.drawText(line1 || "", 4, 24);
-      display.drawText(line2 || "", 4, 40);
-    }
-  } catch (err) {
-    console.log("Display error: " + err);
-  }
-}
-
-function getBoardInfo() {
-  try {
-    if (device && typeof device.getBoard === "function") {
-      return String(device.getBoard());
+    if (typeof console !== "undefined" && console.log) {
+      console.log(String(a || "") + " | " + String(b || "") + " | " + String(c || ""));
     }
   } catch (e) {}
-  return CONFIG.deviceName;
-}
 
-function buildPayload(board) {
-  return JSON.stringify({
-    device: board,
-    ssid: CONFIG.ssid,
-    ts: Date.now()
-  });
-}
-
-function sendHeartbeat(board) {
-  const payload = buildPayload(board);
-
-  // В разных версиях Bruce HTTP/Wi-Fi может быть вынесен в отдельный модуль или отсутствовать.
-  // Если в твоей сборке есть http-модуль, подключи его через require("http") и вызови здесь.
-  if (typeof http === "undefined" || typeof http.post !== "function") {
-    throw new Error("http.post unavailable in this Bruce build");
-  }
-
-  const response = http.post(CONFIG.endpoint, payload, {
-    "Content-Type": "application/json"
-  });
-
-  return response;
-}
-
-function runLoop() {
-  const board = getBoardInfo();
-  console.log("Starting script on board: " + board);
-  drawStatus("BRUCE C2", "Board: " + board, "WiFi: " + CONFIG.ssid);
-
-  let attempt = 0;
-
-  while (true) {
-    attempt++;
-    try {
-      const res = sendHeartbeat(board);
-      const statusCode = res && typeof res.status !== "undefined" ? res.status : "OK";
-      const bodyText = res && typeof res.body === "string" ? res.body.slice(0, 64) : "";
-
-      console.log("[" + attempt + "] HB status=" + statusCode + " body=" + bodyText);
-      drawStatus("HB #" + attempt, "Status: " + statusCode, bodyText);
-
-      if (typeof gc === "function") {
-        gc();
-      }
-      delay(CONFIG.intervalMs);
-    } catch (err) {
-      const msg = String(err);
-      console.log("[" + attempt + "] HB error: " + msg);
-      drawStatus("HB ERR #" + attempt, msg.slice(0, 22), "Retry in " + (CONFIG.retryDelayMs / 1000) + "s");
-
-      if (typeof gc === "function") {
-        gc();
-      }
-      delay(CONFIG.retryDelayMs);
+  if (!display) return;
+  try {
+    if (display.fill) display.fill(0);
+    if (display.setTextColor) display.setTextColor(65535);
+    if (display.setTextSize) display.setTextSize(1);
+    if (display.drawText) {
+      if (a) display.drawText(String(a).slice(0, 22), 4, 8);
+      if (b) display.drawText(String(b).slice(0, 22), 4, 24);
+      if (c) display.drawText(String(c).slice(0, 22), 4, 40);
     }
-  }
+  } catch (e) {}
 }
 
-runLoop();
+function connectWifi() {
+  if (!wifiMod) return true;
+  try {
+    if (wifiMod.isConnected && wifiMod.isConnected()) return true;
+    if (wifiMod.connect) wifiMod.connect(SSID, PASS);
+    else if (wifiMod.begin) wifiMod.begin(SSID, PASS);
+  } catch (e) {
+    showMsg("WIFI ERR", String(e), "");
+    return false;
+  }
+
+  for (var i = 0; i < 30; i++) {
+    try {
+      if (wifiMod.isConnected && wifiMod.isConnected()) {
+        showMsg("WIFI OK", SSID, "");
+        return true;
+      }
+    } catch (e) {}
+    delay(500);
+  }
+
+  showMsg("WIFI TIMEOUT", SSID, "");
+  return false;
+}
+
+function sendHb(n) {
+  var body = JSON.stringify({ device: "M5StickC", n: n });
+  var res = null;
+
+  if (httpMod && httpMod.post) {
+    res = httpMod.post(URL, body, { "Content-Type": "application/json" });
+  } else if (typeof http !== "undefined" && http && http.post) {
+    res = http.post(URL, body, { "Content-Type": "application/json" });
+  } else {
+    throw new Error("No http.post");
+  }
+
+  var code = (res && res.status !== undefined) ? res.status : "OK";
+  var txt = (res && typeof res.body === "string") ? res.body : "";
+  showMsg("HB #" + n, "Code: " + code, txt.slice(0, 22));
+}
+
+var step = 0;
+showMsg("START HB", SSID, URL.slice(8, 30));
+
+while (true) {
+  step = step + 1;
+  if (!connectWifi()) {
+    delay(RETRY_MS);
+    continue;
+  }
+  try {
+    sendHb(step);
+    if (typeof gc === "function") gc();
+    delay(INTERVAL_MS);
+  } catch (err) {
+    showMsg("ERR #" + step, String(err), "");
+    if (typeof gc === "function") gc();
+    delay(RETRY_MS);
+  }
+}
